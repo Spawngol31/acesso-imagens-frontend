@@ -232,12 +232,14 @@ function DashboardAlbumDetailPage() {
 
     const [isUploadingFotos, setIsUploadingFotos] = useState(false);
     const [uploadStatusMsg, setUploadStatusMsg] = useState('');
+    const [failedFiles, setFailedFiles] = useState([]);
 
     // Estados para Upload de Vídeos
     const [stagedVideos, setStagedVideos] = useState([]);
     const [isUploadingVideos, setIsUploadingVideos] = useState(false);
     const [uploadProgressVideos, setUploadProgressVideos] = useState(0);
     const [videoCategoria, setVideoCategoria] = useState(''); 
+    const [failedVideos, setFailedVideos] = useState([]);
     
     // Outros estados
     const [isPolling, setIsPolling] = useState(false);
@@ -423,6 +425,8 @@ function DashboardAlbumDetailPage() {
     };
 
     const executeBulkDelete = async () => {
+        localStorage.removeItem(`album_${id}_fotos_enviadas`);
+        localStorage.removeItem(`album_${id}_videos_enviados`);
         setIsBulkDeleteModalOpen(false); 
         toast.info("A excluir arquivos selecionados, aguarde...");
         try {
@@ -446,8 +450,11 @@ function DashboardAlbumDetailPage() {
     };
 
     const executeDeleteCategory = async () => {
+        localStorage.removeItem(`album_${id}_fotos_enviadas`);
+        localStorage.removeItem(`album_${id}_videos_enviados`);
         const fotosNaCategoria = rawPhotoList.filter(f => f.categoria?.trim() === categoryToDelete);
         const videosNaCategoria = rawVideoList.filter(v => v.categoria?.trim() === categoryToDelete);
+        
 
         setIsCategoryDeleteModalOpen(false); 
         toast.info(`A excluir a pasta "${categoryToDelete}"...`);
@@ -467,9 +474,56 @@ function DashboardAlbumDetailPage() {
         }
     };
 
-    // =========================================================================================
-    // 🚀 LÓGICA DE UPLOAD DIRECT-TO-S3 (FOTOS) COM LOTES
-    // =========================================================================================
+    const TEMPO_FILA_CELERY_MS = 10 * 60 * 1000;
+
+    // 🚀 Função auxiliar para verificar se a foto já foi enviada para este álbum
+    const verificarSeFotoJaExiste = (file) => {
+        const agora = Date.now();
+        const chaveHistorico = `album_${id}_fotos_enviadas`;
+        const historicoSalvo = JSON.parse(localStorage.getItem(chaveHistorico) || '[]');
+        const identificadorArquivo = `${file.name}_${file.size}`;
+
+        // Limpa do localStorage os envios que já passaram de 10 minutos (já saíram da fila do Celery)
+        const historicoRecente = historicoSalvo.filter(item => 
+            item.timestamp && (agora - item.timestamp) < TEMPO_FILA_CELERY_MS
+        );
+
+        // 1. Se foi enviada há menos de 10 minutos, ainda pode estar na fila do Celery: respeita o localStorage
+        if (historicoRecente.some(item => item.id === identificadorArquivo)) {
+            return true;
+        }
+
+        // Remove a extensão, tira acentos, troca espaços por "_" e remove símbolos como ( )
+        const nomeBase = file.name.substring(0, file.name.lastIndexOf('.')) || file.name;
+        const nomeFormatadoDjango = nomeBase
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '') // Remove acentos (ex: ã -> a, ç -> c)
+            .replace(/\s+/g, '_')                             // Troca espaços por _
+            .replace(/[^a-zA-Z0-9_-]/g, '')                   // Remove parênteses e símbolos especiais
+            .toLowerCase();
+
+        const jaExisteNoBanco = (album?.fotos || []).some(foto => {
+            const url = (foto.imagem_url || '').toLowerCase();
+            return url.includes(nomeFormatadoDjango);
+        });
+
+        return jaExisteNoBanco;
+    };
+
+    // 🚀 Salva a foto no histórico temporário com a hora exata do envio
+    const registrarFotoEnviada = (file) => {
+        const agora = Date.now();
+        const chaveHistorico = `album_${id}_fotos_enviadas`;
+        const historicoSalvo = JSON.parse(localStorage.getItem(chaveHistorico) || '[]');
+        const identificadorArquivo = `${file.name}_${file.size}`;
+        
+        const historicoLimpo = historicoSalvo.filter(item => 
+            item.timestamp && (agora - item.timestamp) < TEMPO_FILA_CELERY_MS && item.id !== identificadorArquivo
+        );
+
+        historicoLimpo.push({ id: identificadorArquivo, timestamp: agora });
+        localStorage.setItem(chaveHistorico, JSON.stringify(historicoLimpo));
+    };
+
     const handlePhotoSubmit = async (e) => {
         e.preventDefault();
         
@@ -483,18 +537,38 @@ function DashboardAlbumDetailPage() {
             return;
         }
 
+        const todosArquivos = Array.from(fotoFiles);
+
+        // 🚀 FILTRO DE DUPLICADAS (Ignora as que já foram enviadas se o destino não for apenas FTP)
+        let arquivosParaEnviar = todosArquivos;
+        if (uploadDestino !== 'ftp') {
+            arquivosParaEnviar = todosArquivos.filter(file => !verificarSeFotoJaExiste(file));
+            const qtdIgnoradas = todosArquivos.length - arquivosParaEnviar.length;
+
+            if (qtdIgnoradas > 0) {
+                toast.info(`⏭️ ${qtdIgnoradas} foto(s) repetida(s) foram ignoradas automaticamente.`);
+            }
+
+            if (arquivosParaEnviar.length === 0) {
+                toast.warning("Todas as fotos selecionadas já foram enviadas para este álbum!");
+                setFotoFiles([]);
+                return;
+            }
+        }
+
         setIsUploadingFotos(true);
+        setFailedFiles([]); // Limpa a lista de erros anterior
+        
         let fotosEnviadasComSucesso = 0;
-        let fotosComErro = 0;
+        const listaDeFalhas = []; // Guarda os objetos File que deram erro
 
         const CONCURRENCY_LIMIT = 5; 
-        const arrayFiles = Array.from(fotoFiles);
 
-        for (let i = 0; i < arrayFiles.length; i += CONCURRENCY_LIMIT) {
-            const loteAtual = arrayFiles.slice(i, i + CONCURRENCY_LIMIT);
-            const numFinal = Math.min(i + CONCURRENCY_LIMIT, arrayFiles.length);
+        for (let i = 0; i < arquivosParaEnviar.length; i += CONCURRENCY_LIMIT) {
+            const loteAtual = arquivosParaEnviar.slice(i, i + CONCURRENCY_LIMIT);
+            const numFinal = Math.min(i + CONCURRENCY_LIMIT, arquivosParaEnviar.length);
             
-            setUploadStatusMsg(`A enviar pacote ${i + 1} a ${numFinal} de ${arrayFiles.length} para a nuvem...`);
+            setUploadStatusMsg(`A enviar fotos ${i + 1} a ${numFinal} de ${arquivosParaEnviar.length}...`);
             
             const promessasDeUpload = loteAtual.map(async (file) => {
                 try {
@@ -507,7 +581,7 @@ function DashboardAlbumDetailPage() {
                     
                     const { presigned_url, file_key } = presignedRes.data;
 
-                    // PASSO 2: Enviar a Foto DIRETAMENTE para a Amazon S3 / Cloudflare
+                    // PASSO 2: Enviar a Foto DIRETAMENTE para o Cloudflare R2 / S3
                     await axios.put(presigned_url, file, {
                         headers: { 'Content-Type': file.type }
                     });
@@ -524,20 +598,25 @@ function DashboardAlbumDetailPage() {
                         ftp_titulo: file.name,
                     });
 
-                    return 'sucesso';
+                    // Registra que esta foto específica foi enviada com sucesso
+                    if (uploadDestino !== 'ftp') {
+                        registrarFotoEnviada(file);
+                    }
+
+                    return { status: 'sucesso', file };
                 } catch (error) {
                     console.error(`Erro no upload da foto ${file.name}:`, error);
-                    return 'erro';
+                    return { status: 'erro', file };
                 }
             });
 
             const resultadosDoLote = await Promise.allSettled(promessasDeUpload);
             
             resultadosDoLote.forEach(resultado => {
-                if (resultado.status === 'fulfilled' && resultado.value === 'sucesso') {
+                if (resultado.status === 'fulfilled' && resultado.value.status === 'sucesso') {
                     fotosEnviadasComSucesso++;
-                } else {
-                    fotosComErro++;
+                } else if (resultado.status === 'fulfilled' && resultado.value.status === 'erro') {
+                    listaDeFalhas.push(resultado.value.file);
                 }
             });
         }
@@ -545,48 +624,133 @@ function DashboardAlbumDetailPage() {
         setIsUploadingFotos(false);
         setUploadStatusMsg('');
         
-        if (fotosComErro > 0) {
-            toast.error(`${fotosEnviadasComSucesso} fotos enviadas. ${fotosComErro} falharam.`);
+        // 🚀 VERIFICAÇÃO FINAL DE ERROS
+        if (listaDeFalhas.length > 0) {
+            setFailedFiles(listaDeFalhas);
+            // Deixa apenas as fotos que falharam prontas para reenvio imediato!
+            setFotoFiles(listaDeFalhas); 
+            toast.warning(`${fotosEnviadasComSucesso} enviadas com sucesso. ${listaDeFalhas.length} falharam (veja a lista abaixo).`);
         } else {
-            toast.success(`Sucesso! ${fotosEnviadasComSucesso} foto(s) enviadas mais rápido na nuvem.`);
+            toast.success(`Sucesso! Todas as ${fotosEnviadasComSucesso} foto(s) foram enviadas.`);
             setActiveGlobalModal(null); 
             setFotoFiles([]);
+            setFailedFiles([]);
             setSelectedJornais([]);
             setUploadDestino('site');
         }
         
         fetchAlbumDetails();
-        if (uploadDestino !== 'ftp') startPolling(); 
+        if (uploadDestino !== 'ftp' && fotosEnviadasComSucesso > 0) startPolling(); 
+    };
+
+    const verificarSeVideoJaExiste = (file, listaAtualStaged = []) => {
+        const jaEstaNaFila = listaAtualStaged.some(
+            v => v.videoFile.name === file.name && v.videoFile.size === file.size
+        );
+        if (jaEstaNaFila) return true;
+
+        const agora = Date.now();
+        const chaveHistorico = `album_${id}_videos_enviados`;
+        const historicoSalvo = JSON.parse(localStorage.getItem(chaveHistorico) || '[]');
+        const identificadorArquivo = `${file.name}_${file.size}`;
+
+        const historicoRecente = historicoSalvo.filter(item => 
+            item.timestamp && (agora - item.timestamp) < TEMPO_FILA_CELERY_MS
+        );
+        
+        if (historicoRecente.some(item => item.id === identificadorArquivo)) {
+            return true;
+        }
+
+        // Remove a extensão, tira acentos, troca espaços por "_" e remove símbolos como ( )
+        const nomeBase = file.name.substring(0, file.name.lastIndexOf('.')) || file.name;
+        const nomeFormatadoDjango = nomeBase
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '') // Remove acentos (ex: ã -> a, ç -> c)
+            .replace(/\s+/g, '_')                             // Troca espaços por _
+            .replace(/[^a-zA-Z0-9_-]/g, '')                   // Remove parênteses e símbolos especiais
+            .toLowerCase();
+
+        const jaExisteNoBanco = (album?.videos || []).some(video => {
+            const urlPreview = (video.arquivo_preview_url || '').toLowerCase();
+            const urlMiniatura = (video.miniatura_url || '').toLowerCase();
+            return urlPreview.includes(nomeFormatadoDjango) || urlMiniatura.includes(nomeFormatadoDjango);
+        });
+
+        return jaExisteNoBanco;
+    };
+
+    // 🚀 Salva o vídeo no histórico temporário com a hora exata do envio
+    const registrarVideoEnviado = (file) => {
+        const agora = Date.now();
+        const chaveHistorico = `album_${id}_videos_enviados`;
+        const historicoSalvo = JSON.parse(localStorage.getItem(chaveHistorico) || '[]');
+        const identificadorArquivo = `${file.name}_${file.size}`;
+        
+        const historicoLimpo = historicoSalvo.filter(item => 
+            item.timestamp && (agora - item.timestamp) < TEMPO_FILA_CELERY_MS && item.id !== identificadorArquivo
+        );
+
+        historicoLimpo.push({ id: identificadorArquivo, timestamp: agora });
+        localStorage.setItem(chaveHistorico, JSON.stringify(historicoLimpo));
     };
 
     const handleVideoSelect = (e) => {
         const files = Array.from(e.target.files);
-        const newStagedVideos = files.map(file => ({ id: Date.now() + Math.random(), videoFile: file, titulo: '', preco: '50.00' }));
+        if (files.length === 0) return;
+
+        setFailedVideos([]); // Limpa avisos de erro anteriores
+
+        // Filtra apenas os vídeos inéditos
+        const arquivosNovos = files.filter(file => !verificarSeVideoJaExiste(file, stagedVideos));
+        const qtdIgnorados = files.length - arquivosNovos.length;
+
+        if (qtdIgnorados > 0) {
+            toast.info(`⏭️ ${qtdIgnorados} vídeo(s) repetido(s) já enviado(s) ou na fila foram ignorados.`);
+        }
+
+        if (arquivosNovos.length === 0) {
+            e.target.value = ''; // Limpa o input file
+            return;
+        }
+
+        const newStagedVideos = arquivosNovos.map(file => ({
+            id: Date.now() + Math.random(),
+            videoFile: file,
+            titulo: '',
+            preco: '50.00'
+        }));
+
         setStagedVideos(prev => [...prev, ...newStagedVideos]);
+        e.target.value = ''; // Reseta o input para permitir selecionar novamente se necessário
     };
 
     const handleStagedVideoChange = (videoId, field, value) => { 
         setStagedVideos(prev => prev.map(video => (video.id === videoId ? { ...video, [field]: value } : video))); 
     };
+
     const removeStagedVideo = (videoId) => { 
         setStagedVideos(prev => prev.filter(video => video.id !== videoId)); 
+        setFailedVideos(prev => prev.filter(video => video.id !== videoId));
     };
 
     // =========================================================================================
-    // 🚀 LÓGICA DE UPLOAD DIRECT-TO-S3 (VÍDEOS) COM LOTES
+    // 🚀 LÓGICA DE UPLOAD DIRECT-TO-S3 (VÍDEOS) COM LOTES E CONTROLE DE FALHAS
     // =========================================================================================
     const handleVideoSubmit = async (e) => {
         e.preventDefault();
         if (stagedVideos.length === 0) return;
         
         setIsUploadingVideos(true);
+        setFailedVideos([]);
+        
         let videosEnviados = 0;
+        const listaDeFalhas = [];
         
         const CONCURRENCY_LIMIT = 2;
 
         for (let i = 0; i < stagedVideos.length; i += CONCURRENCY_LIMIT) {
             const lote = stagedVideos.slice(i, i + CONCURRENCY_LIMIT);
-            setUploadProgressVideos(videosEnviados);
+            setUploadProgressVideos(i + 1);
             
             const lotePromises = lote.map(async (video) => {
                 try {
@@ -613,30 +777,44 @@ function DashboardAlbumDetailPage() {
                         categoria: videoCategoria
                     });
 
-                    return 'sucesso';
+                    // Registra no histórico local que este vídeo subiu com sucesso
+                    registrarVideoEnviado(video.videoFile);
+
+                    return { status: 'sucesso', video };
                 } catch (error) {
                     console.error(`Erro ao enviar o vídeo ${video.videoFile.name}:`, error);
-                    return 'erro';
+                    return { status: 'erro', video };
                 }
             });
 
             const resultados = await Promise.allSettled(lotePromises);
             
             resultados.forEach(resultado => {
-                if (resultado.status === 'fulfilled' && resultado.value === 'sucesso') {
+                if (resultado.status === 'fulfilled' && resultado.value.status === 'sucesso') {
                     videosEnviados++;
-                } else {
-                    toast.error(`Falha ao enviar um dos vídeos.`);
+                } else if (resultado.status === 'fulfilled' && resultado.value.status === 'erro') {
+                    listaDeFalhas.push(resultado.value.video);
                 }
             });
         }
         
         setIsUploadingVideos(false);
-        toast.success(`Vídeos enviados para a nuvem com sucesso!`);
-        setStagedVideos([]);
-        setActiveGlobalModal(null); 
+
+        // 🚀 VERIFICAÇÃO FINAL DE ERROS DOS VÍDEOS
+        if (listaDeFalhas.length > 0) {
+            setFailedVideos(listaDeFalhas);
+            // Mantém na lista de stagedVideos APENAS os que deram erro (preservando título e preço digitados)
+            setStagedVideos(listaDeFalhas);
+            toast.warning(`${videosEnviados} vídeo(s) enviado(s). ${listaDeFalhas.length} falharam (veja a lista abaixo).`);
+        } else {
+            toast.success(`Sucesso! Todos os ${videosEnviados} vídeo(s) foram enviados para a nuvem.`);
+            setStagedVideos([]);
+            setFailedVideos([]);
+            setActiveGlobalModal(null); 
+        }
+
         fetchAlbumDetails();
-        startPolling();
+        if (videosEnviados > 0) startPolling();
     };
 
     const handleToggleArchivePhotoClick = (foto) => { setFotoParaMudar(foto); setIsConfirmModalOpen(true); };
@@ -680,6 +858,8 @@ function DashboardAlbumDetailPage() {
     };
     
     const confirmDeleteMedia = async () => {
+        localStorage.removeItem(`album_${id}_fotos_enviadas`);
+        localStorage.removeItem(`album_${id}_videos_enviados`);
         try {
             await axiosInstance.delete(`/dashboard/${mediaToDelete.type}s/${mediaToDelete.id}/`);
             fetchAlbumDetails();
@@ -905,7 +1085,7 @@ function DashboardAlbumDetailPage() {
                     <div className="dash-modal-content">
                         <div className="dash-modal-header">
                             <h3 className="dash-modal-title">✙ Adicionar novas fotos</h3>
-                            <button onClick={() => setActiveGlobalModal(null)} disabled={isUploadingFotos} className="dash-modal-close">✖</button>
+                            <button type="button" onClick={() => { setActiveGlobalModal(null); setFailedFiles([]); }} disabled={isUploadingFotos} className="dash-modal-close">✖</button>
                         </div>
                         <form onSubmit={handlePhotoSubmit} className="modal-form-flex">
                             
@@ -963,8 +1143,21 @@ function DashboardAlbumDetailPage() {
 
                             <div className="modal-dropzone">
                                 <label htmlFor="photo-upload" className="create-button dropzone-btn">Selecionar ficheiros...</label>
-                                <input id="photo-upload" type="file" accept="image/*" onChange={(e) => setFotoFiles(e.target.files)} multiple disabled={isUploadingFotos} style={{ display: 'none' }} />
-                                {fotoFiles.length > 0 && <p className="dropzone-success-msg">{fotoFiles.length} foto(s) selecionada(s)</p>}
+                                <input 
+                                    id="photo-upload" 
+                                    type="file" 
+                                    accept="image/*" 
+                                    onChange={(e) => {
+                                        setFotoFiles(e.target.files);
+                                        setFailedFiles([]); // Limpa avisos de erro anteriores ao escolher novos arquivos
+                                    }} 
+                                    multiple 
+                                    disabled={isUploadingFotos} 
+                                    style={{ display: 'none' }} 
+                                />
+                                {fotoFiles.length > 0 && failedFiles.length === 0 && (
+                                    <p className="dropzone-success-msg">{fotoFiles.length} foto(s) pronta(s) para envio</p>
+                                )}
                             </div>
                             
                             {uploadDestino !== 'ftp' && (
@@ -998,12 +1191,46 @@ function DashboardAlbumDetailPage() {
 
                             {isUploadingFotos && <div className="modal-upload-status">{uploadStatusMsg}</div>}
 
+                            {/* 🚀 CAIXA DE AVISO DE FOTOS QUE FALHARAM */}
+                            {failedFiles.length > 0 && !isUploadingFotos && (
+                                <div style={{
+                                    backgroundColor: 'rgba(220, 53, 69, 0.1)',
+                                    border: '1px solid #dc3545',
+                                    borderRadius: '8px',
+                                    padding: '12px',
+                                    marginBottom: '15px',
+                                    color: '#ff6b6b'
+                                }}>
+                                    <p style={{ fontWeight: 'bold', marginBottom: '8px', fontSize: '14px' }}>
+                                        ⚠️ {failedFiles.length} foto(s) falharam no envio:
+                                    </p>
+                                    <ul style={{ 
+                                        maxHeight: '120px', 
+                                        overflowY: 'auto', 
+                                        fontSize: '13px', 
+                                        paddingLeft: '20px',
+                                        margin: '0 0 8px 0'
+                                    }}>
+                                        {failedFiles.map((file, idx) => (
+                                            <li key={idx}>{file.name}</li>
+                                        ))}
+                                    </ul>
+                                    <p style={{ fontSize: '12px', color: '#ccc', margin: 0 }}>
+                                        Elas já estão selecionadas. Basta clicar em <strong>"Reenviar fotos com erro"</strong> abaixo ou selecionar a pasta novamente.
+                                    </p>
+                                </div>
+                            )}
+
                             <div className="modal-actions-row">
-                                <button type="button" onClick={() => setActiveGlobalModal(null)} className='button-outline modal-btn-half'>
+                                <button type="button" onClick={() => { setActiveGlobalModal(null); setFailedFiles([]); }} disabled={isUploadingFotos} className="button-outline modal-btn-half">
                                     Voltar
                                 </button>
                                 <button type="submit" className="create-button modal-btn-half" disabled={isUploadingFotos || fotoFiles.length === 0} style={{ opacity: isUploadingFotos ? 0.6 : 1 }}>
-                                    {isUploadingFotos ? 'A enviar em lotes...' : `Enviar fotos`}
+                                    {isUploadingFotos 
+                                        ? 'A enviar em lotes...' 
+                                        : failedFiles.length > 0 
+                                            ? `Reenviar ${failedFiles.length} foto(s) com erro` 
+                                            : `Enviar fotos`}
                                 </button>
                             </div>
                         </form>
@@ -1016,7 +1243,7 @@ function DashboardAlbumDetailPage() {
                     <div className="dash-modal-content">
                         <div className="dash-modal-header">
                             <h3 className="dash-modal-title">✙ Adicionar novos vídeos</h3>
-                            <button onClick={() => setActiveGlobalModal(null)} disabled={isUploadingVideos} className="dash-modal-close">✖</button>
+                            <button type="button" onClick={() => { setActiveGlobalModal(null); setFailedVideos([]); }} disabled={isUploadingVideos} className="dash-modal-close">✖</button>
                         </div>
                         <div className="modal-form-flex">
                             
@@ -1070,6 +1297,7 @@ function DashboardAlbumDetailPage() {
                                                 <input 
                                                     type="text" 
                                                     placeholder="Título do vídeo" 
+                                                    value={video.titulo}
                                                     className="modal-input staging-input-title" 
                                                     onChange={(e) => handleStagedVideoChange(video.id, 'titulo', e.target.value)} 
                                                     disabled={isUploadingVideos} 
@@ -1092,14 +1320,62 @@ function DashboardAlbumDetailPage() {
                                 </div>
                             )}
                             
-                            {isUploadingVideos && <p className="modal-uploading-text">A enviar vídeo {uploadProgressVideos} de {stagedVideos.length} em lotes...</p>}
+                            {isUploadingVideos && (
+                                <p className="modal-uploading-text">
+                                    A enviar pacote de vídeos ({uploadProgressVideos} de {stagedVideos.length})...
+                                </p>
+                            )}
+
+                            {/* 🚀 CAIXA DE AVISO DE VÍDEOS QUE FALHARAM */}
+                            {failedVideos.length > 0 && !isUploadingVideos && (
+                                <div style={{
+                                    backgroundColor: 'rgba(220, 53, 69, 0.1)',
+                                    border: '1px solid #dc3545',
+                                    borderRadius: '8px',
+                                    padding: '12px',
+                                    marginBottom: '15px',
+                                    color: '#ff6b6b'
+                                }}>
+                                    <p style={{ fontWeight: 'bold', marginBottom: '8px', fontSize: '14px' }}>
+                                        ⚠️ {failedVideos.length} vídeo(s) falharam no envio:
+                                    </p>
+                                    <ul style={{ 
+                                        maxHeight: '120px', 
+                                        overflowY: 'auto', 
+                                        fontSize: '13px', 
+                                        paddingLeft: '20px',
+                                        margin: '0 0 8px 0'
+                                    }}>
+                                        {failedVideos.map((v) => (
+                                            <li key={v.id}>{v.videoFile.name}</li>
+                                        ))}
+                                    </ul>
+                                    <p style={{ fontSize: '12px', color: '#ccc', margin: 0 }}>
+                                        Eles continuam na lista acima com os preços e títulos que você definiu. Clique em <strong>"Reenviar"</strong> abaixo para tentar novamente.
+                                    </p>
+                                </div>
+                            )}
                             
                             <div className="modal-actions-row">
-                                <button type="button" onClick={() => setActiveGlobalModal(null)} className='button-outline modal-btn-half'>
+                                <button 
+                                    type="button" 
+                                    onClick={() => { setActiveGlobalModal(null); setFailedVideos([]); }} 
+                                    disabled={isUploadingVideos}
+                                    className="button-outline modal-btn-half"
+                                >
                                     Voltar
                                 </button>
-                                <button onClick={handleVideoSubmit} className="create-button modal-btn-half" disabled={isUploadingVideos || stagedVideos.length === 0} style={{ opacity: isUploadingVideos ? 0.6 : 1 }}>
-                                    {isUploadingVideos ? 'A enviar...' : `Enviar ${stagedVideos.length} vídeo(s)`}
+                                <button 
+                                    onClick={handleVideoSubmit} 
+                                    className="create-button modal-btn-half" 
+                                    disabled={isUploadingVideos || stagedVideos.length === 0} 
+                                    style={{ opacity: isUploadingVideos ? 0.6 : 1 }}
+                                >
+                                    {isUploadingVideos 
+                                        ? 'A enviar...' 
+                                        : failedVideos.length > 0 
+                                            ? `Reenviar ${failedVideos.length} vídeo(s) com erro`
+                                            : `Enviar ${stagedVideos.length} vídeo(s)`}
                                 </button>
                             </div>
 
