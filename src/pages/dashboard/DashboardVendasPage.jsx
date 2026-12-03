@@ -10,7 +10,6 @@ const renderValor = (valor, mostrar) => {
 };
 
 // --- COMPONENTE: RANKING DO FOTÓGRAFO ---
-// Recebe a propriedade 'mostrarValores' do pai
 const RankingAlbunsFotografo = ({ mostrarValores }) => {
     const [ranking, setRanking] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -69,7 +68,7 @@ function DashboardVendasPage() {
     const [larguraJanela, setLarguraJanela] = useState(window.innerWidth);
     const isMobile = larguraJanela < 900;
 
-    // 👇 NOVO ESTADO: Controla a privacidade dos valores 👇
+    // Controle de privacidade dos valores
     const [mostrarValores, setMostrarValores] = useState(true);
 
     const [dados, setDados] = useState([]);
@@ -128,6 +127,30 @@ function DashboardVendasPage() {
             toast.error("Erro ao carregar os seus recibos.");
         } finally {
             setLoading(false);
+        }
+    };
+
+    // 👇 NOVA FUNÇÃO UNIFICADA: Baixa fotos e vídeos dependendo do parâmetro "tipo"
+    const baixarMidiaOriginal = async (id, tipo = 'foto') => {
+        const toastId = toast.loading("Preparando download seguro...");
+        try {
+            // Acessa a nova rota unificada passando o parâmetro tipo
+            const response = await axiosInstance.get(`/dashboard/midia/${id}/download/?tipo=${tipo}`);
+            
+            if (response.data && response.data.download_url) {
+                toast.update(toastId, { render: "Download iniciado!", type: "success", isLoading: false, autoClose: 3000 });
+                
+                // Cria link invisível e força o download
+                const link = document.createElement('a');
+                link.href = response.data.download_url;
+                link.setAttribute('target', '_blank');
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            }
+        } catch (error) {
+            console.error("Erro ao baixar arquivo original:", error);
+            toast.update(toastId, { render: "Falha ao baixar mídia original.", type: "error", isLoading: false, autoClose: 4000 });
         }
     };
 
@@ -245,20 +268,14 @@ function DashboardVendasPage() {
             <div className="dash-header-box" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <h2 className="dash-main-title">Meu financeiro</h2>
                 
-                {/* BOTÃO MÁGICO DE PRIVACIDADE COM SVG */}
                 <button 
                     onClick={() => setMostrarValores(!mostrarValores)}
                     className="create-button"
-                    style={{
-                        display: 'flex', 
-                        alignItems: 'center',
-                        gap: '8px'
-                    }}
+                    style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
                     title={mostrarValores ? "Ocultar valores" : "Mostrar valores"}
                 >
                     {mostrarValores ? (
                         <>
-                            {/* Ícone de Olho Aberto (Ocultar) */}
                             <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                 <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
                                 <circle cx="12" cy="12" r="3"></circle>
@@ -267,7 +284,6 @@ function DashboardVendasPage() {
                         </>
                     ) : (
                         <>
-                            {/* Ícone de Olho Fechado/Riscado (Mostrar) */}
                             <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                 <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
                                 <line x1="1" y1="1" x2="23" y2="23"></line>
@@ -292,7 +308,6 @@ function DashboardVendasPage() {
                     <div className="finance-balance-box">
                         <div>
                             <p className="balance-label">Saldo pendente (A Receber)</p>
-                            {/* Uso da função renderValor */}
                             <h2 className="balance-value">{renderValor(resumo.saldo_pendente, mostrarValores)}</h2>
                         </div>
                         <Link to="/dashboard/saques" className="create-button">
@@ -300,7 +315,6 @@ function DashboardVendasPage() {
                         </Link>
                     </div>
 
-                    {/* Passamos o estado para o componente filho */}
                     <RankingAlbunsFotografo mostrarValores={mostrarValores} />
 
                     <div className={`finance-split-layout ${isMobile ? 'mobile-layout' : ''}`}>
@@ -313,11 +327,12 @@ function DashboardVendasPage() {
                                     <table className="finance-table min-width-600">
                                         <thead>
                                             <tr>
-                                                <th className="th-left-radius">FOTO ID</th>
+                                                <th className="th-left-radius">MÍDIA ID</th>
                                                 <th>CLIENTE</th> 
                                                 <th>DATA DA VENDA</th>
                                                 <th>STATUS DO REPASSE</th>
-                                                <th className="th-right-radius">MINHA COMISSÃO</th>
+                                                <th>MINHA COMISSÃO</th>
+                                                <th className="th-right-radius text-center">AÇÕES</th>
                                             </tr>
                                         </thead>
                                         <tbody>
@@ -327,9 +342,9 @@ function DashboardVendasPage() {
                                                         <button 
                                                             onClick={() => setVendaSelecionada(venda)}
                                                             className="photo-id-btn"
-                                                            title="Ver detalhes da foto"
+                                                            title="Ver detalhes"
                                                         >
-                                                            #{venda.foto_id}
+                                                            #{venda.foto_id} {venda.tipo === 'video' ? '🎥' : ''}
                                                         </button>
                                                     </td>
                                                     <td className="col-client">{venda.cliente}</td>
@@ -340,9 +355,19 @@ function DashboardVendasPage() {
                                                             : <span className="status-badge-pending">⏳ A Receber</span>}
                                                     </td>
                                                     <td className="col-comission">{renderValor(venda.comissao, mostrarValores)}</td>
+                                                    <td className="col-action text-center">
+                                                        {/* Passando o ID e o TIPO (foto ou video) para a função */}
+                                                        <button 
+                                                            onClick={() => baixarMidiaOriginal(venda.foto_id, venda.tipo || 'foto')} 
+                                                            className="print-receipt-btn"
+                                                            title="Baixar Arquivo Original"
+                                                        >
+                                                            Baixar
+                                                        </button>
+                                                    </td>
                                                 </tr>
                                             ))}
-                                            {dados.length === 0 && <tr><td colSpan="5" className="finance-empty-row">Nenhuma venda encontrada com estes filtros.</td></tr>}
+                                            {dados.length === 0 && <tr><td colSpan="6" className="finance-empty-row">Nenhuma venda encontrada com estes filtros.</td></tr>}
                                         </tbody>
                                     </table>
 
@@ -419,44 +444,71 @@ function DashboardVendasPage() {
                 </div>
             )}
 
+            {/* MODAL DE VENDA ATUALIZADO PARA FOTO E VÍDEO */}
             {vendaSelecionada && (
                 <div className="dash-modal-overlay">
                     <div className="dash-modal-content sale-detail-modal">
                         
                         <h3 className="sale-detail-title">
-                            Detalhes da Venda
+                            Detalhes da venda
                         </h3>
                         
                         {vendaSelecionada.foto_url ? (
-                            <img 
-                                src={vendaSelecionada.foto_url} 
-                                alt={`Foto ${vendaSelecionada.foto_id}`} 
-                                className="sale-detail-image" 
-                            />
+                            vendaSelecionada.tipo === 'video' ? (
+                                // Se for vídeo, tenta carregar o player
+                                <video 
+                                    src={vendaSelecionada.foto_url} 
+                                    className="sale-detail-image" 
+                                    controls 
+                                    controlsList="nodownload" // Evita botão de download nativo do player
+                                    style={{ maxHeight: '300px', width: '100%', objectFit: 'contain', backgroundColor: '#000', borderRadius: '8px' }}
+                                >
+                                    Seu navegador não suporta a visualização de vídeos.
+                                </video>
+                            ) : (
+                                // Se for foto, carrega a imagem normalmente
+                                <img 
+                                    src={vendaSelecionada.foto_url} 
+                                    alt={`Preview ${vendaSelecionada.foto_id}`} 
+                                    className="sale-detail-image" 
+                                />
+                            )
                         ) : (
                             <div className="sale-detail-no-image">
-                                <p>Opa! Imagem temporariamente indisponível no servidor.</p>
+                                <p>Opa! Preview temporariamente indisponível no servidor.</p>
                             </div>
                         )}
 
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '15px' }}>
+                            <button 
+                                onClick={() => baixarMidiaOriginal(vendaSelecionada.foto_id, vendaSelecionada.tipo || 'foto')} 
+                                className="create-button"
+                                
+                            >
+                                Baixar arquivo
+                            </button>
+                        </div>
+
                         <div className="sale-detail-info">
-                            <p><strong>📸 ID da Foto:</strong> #{vendaSelecionada.foto_id}</p>
+                            <p><strong>{vendaSelecionada.tipo === 'video' ? '🎥 ID do vídeo:' : '📸 ID da foto:'}</strong> #{vendaSelecionada.foto_id}</p>
                             <p><strong>📁 Álbum:</strong> {vendaSelecionada.album_nome}</p>
                             <p><strong>👤 Cliente:</strong> {vendaSelecionada.cliente}</p>
-                            <p><strong>📅 Data da Venda:</strong> {vendaSelecionada.data}</p>
-                            
+                            <p><strong>📅 Data da venda:</strong> {vendaSelecionada.data}</p>
+
                             <div className="sale-comission-highlight">
-                                {/* Ocultamos também a comissão no pop-up! */}
-                                <p>Sua Comissão: {renderValor(vendaSelecionada.comissao, mostrarValores)}</p>
+                                <p>Sua comissão: {renderValor(vendaSelecionada.comissao, mostrarValores)}</p>
                             </div>
                         </div>
 
-                        <button 
-                            onClick={() => setVendaSelecionada(null)} 
-                            className="create-button sale-detail-close-btn" 
-                        >
-                            Fechar Imagem
-                        </button>
+                        {/* Botões de Ação do Modal */}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '15px' }}>
+                            <button 
+                                onClick={() => setVendaSelecionada(null)} 
+                                className="create-button sale-detail-close-btn" 
+                            >
+                                Fechar detalhes
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}

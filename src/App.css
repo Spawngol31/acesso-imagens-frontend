@@ -2773,7 +2773,7 @@ img { -webkit-user-drag: none; user-select: none; pointer-events: auto; }
 
 /* Colunas Específicas das Vendas */
 .col-photo-id { font-weight: 500; }
-.photo-id-btn { background: none; border: none; color: var(--primary-purple); font-weight: bold; text-decoration: underline; cursor: pointer; padding: 0; font-size: 14px; transition: color 0.2s; }
+.photo-id-btn { background: none; border: none; color: var(--primary-purple); font-weight: bold; cursor: pointer; padding: 0; font-size: 14px; transition: color 0.2s; }
 .photo-id-btn:hover { color: var(--hover-purple-light); background: transparent; border: none;}
 .col-client { color: var(--text-muted); }
 .col-date { color: var(--text-main); }

@@ -4,9 +4,13 @@ import React, { useState, useEffect } from 'react';
 import axiosInstance from '../../api/axiosInstance';
 import { toast } from 'react-toastify';
 
+const renderValor = (valor) => {
+    return `R$ ${parseFloat(valor).toFixed(2)}`;
+};
+
 function AdminFinanceiroPage() {
     const [activeTab, setActiveTab] = useState('pendentes'); 
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
     const [larguraJanela, setLarguraJanela] = useState(window.innerWidth);
     const isMobile = larguraJanela < 900;
 
@@ -14,8 +18,10 @@ function AdminFinanceiroPage() {
     const [resumo, setResumo] = useState({ total_vendas: 0, total_pagar: 0 });
     const [listaFotografos, setListaFotografos] = useState([]);
     const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
-    const [filtros, setFiltros] = useState({ data_inicio: '', data_fim: '', status: '', search: '', fotografo_id: '' });
-    const [vendasBuscadas, setVendasBuscadas] = useState(false);
+    
+    const [vendaSelecionada, setVendaSelecionada] = useState(null);
+
+    const [filtros, setFiltros] = useState({ data_inicio: '', data_fim: '', status: '', search: '', fotografo_id: '', cliente_nome: '' });
 
     const [periodoPagamento, setPeriodoPagamento] = useState({ inicio: '', fim: '' });
 
@@ -39,26 +45,23 @@ function AdminFinanceiroPage() {
         } 
     }, [activeTab]);
 
-    const buscarDadosVendas = async (foiClicado = false) => {
+    const buscarDadosVendas = async (filtrosCustom = filtros) => {
         setLoading(true);
-        if (foiClicado === true) {
-            setVendasBuscadas(true);
-            setCurrentPagePendentes(1);
-        }
+        setCurrentPagePendentes(1);
         
         try {
             const params = new URLSearchParams();
-            if (filtros.data_inicio) params.append('data_inicio', filtros.data_inicio);
-            if (filtros.data_fim) params.append('data_fim', filtros.data_fim);
-            if (filtros.status) params.append('status', filtros.status);
-            if (filtros.search) params.append('search', filtros.search);
-            if (filtros.fotografo_id) params.append('fotografo_id', filtros.fotografo_id);
+            if (filtrosCustom.data_inicio) params.append('data_inicio', filtrosCustom.data_inicio);
+            if (filtrosCustom.data_fim) params.append('data_fim', filtrosCustom.data_fim);
+            if (filtrosCustom.status) params.append('status', filtrosCustom.status);
+            if (filtrosCustom.search) params.append('search', filtrosCustom.search);
+            if (filtrosCustom.fotografo_id) params.append('fotografo_id', filtrosCustom.fotografo_id);
+            if (filtrosCustom.cliente_nome) params.append('cliente_nome', filtrosCustom.cliente_nome);
 
-            if (!foiClicado) {
-                params.append('apenas_fotografos', 'true');
-            }
+            const queryString = params.toString();
+            const url = queryString ? `/admin/vendas-json/?${queryString}` : '/admin/vendas-json/';
 
-            const response = await axiosInstance.get(`/admin/vendas-json/?${params.toString()}`);
+            const response = await axiosInstance.get(url);
             setDados(response.data.resultados || []);
             setResumo(response.data.resumo || { total_vendas: 0, total_pagar: 0 });
             setListaFotografos(response.data.fotografos || []);
@@ -67,6 +70,33 @@ function AdminFinanceiroPage() {
             toast.error("Erro ao carregar os dados financeiros.");
         } finally {
             setLoading(false);
+        }
+    };
+
+    const limparFiltrosVendas = () => {
+        const filtrosVazios = { data_inicio: '', data_fim: '', status: '', search: '', fotografo_id: '', cliente_nome: '' };
+        setFiltros(filtrosVazios);
+        buscarDadosVendas(filtrosVazios);
+    };
+
+    const baixarMidiaOriginal = async (id, tipo = 'foto') => {
+        const toastId = toast.loading(`A iniciar o download do(a) ${tipo}...`);
+        try {
+            const response = await axiosInstance.get(`/dashboard/midia/${id}/download/?tipo=${tipo}`);
+            
+            if (response.data && response.data.download_url) {
+                toast.update(toastId, { render: "Download iniciado!", type: "success", isLoading: false, autoClose: 3000 });
+                
+                const link = document.createElement('a');
+                link.href = response.data.download_url;
+                link.setAttribute('target', '_blank');
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            }
+        } catch (error) {
+            console.error("Erro ao baixar arquivo original:", error);
+            toast.update(toastId, { render: "Falha ao baixar mídia. O ficheiro pode não existir mais.", type: "error", isLoading: false, autoClose: 4000 });
         }
     };
 
@@ -303,31 +333,36 @@ function AdminFinanceiroPage() {
                                     <input 
                                         type="text" 
                                         name="search" 
-                                        placeholder="Pesquisar ID do pedido..." 
+                                        placeholder="ID do pedido..." 
                                         value={filtros.search} 
                                         onChange={handleChange} 
                                         className="filter-input search-input" 
+                                        style={{ width: '130px' }}
                                     />
-                                    <button onClick={() => buscarDadosVendas(true)} className='create-button'>Pesquisar</button>
+                                    <input 
+                                        type="text" 
+                                        name="cliente_nome" 
+                                        placeholder="Nome ou e-mail do cliente..." 
+                                        value={filtros.cliente_nome} 
+                                        onChange={handleChange} 
+                                        className="filter-input search-input" 
+                                    />
+                                    <button onClick={() => buscarDadosVendas()} className='create-button'>Pesquisar</button>
                                 </div>
                                 {!isMobile && <button onClick={baixarPlanilha} className='create-button'>Baixar Planilha (Excel)</button>}
                             </div>
 
-                            {!vendasBuscadas ? (
-                                <div className="finance-fast-mode-box">
-                                    <h4 className="fast-mode-title">Filtros necessários</h4>
-                                    <p className="fast-mode-desc">Utilize os filtros e clique em Pesquisar para carregar as vendas.</p>
-                                </div>
-                            ) : loading ? (
+                            {loading ? (
                                 <p className="finance-loading-text">A carregar vendas...</p>
                             ) : (
                                 <div className="finance-table-responsive no-border-shadow">
                                     <table className="finance-table min-width-850">
                                         <thead>
                                             <tr>
-                                                <th className="th-left-radius">ID</th>
+                                                <th className="th-left-radius">ID PEDIDO</th>
+                                                <th>CLIENTE</th>
                                                 <th>FOTÓGRAFO</th>
-                                                <th>FOTO</th>
+                                                <th>MÍDIA ID</th>
                                                 <th>DATA</th>
                                                 <th>PGTO CLIENTE</th>
                                                 <th>REPASSE</th>
@@ -338,8 +373,17 @@ function AdminFinanceiroPage() {
                                             {currentPendentes.map((venda, index) => (
                                                 <tr key={index}>
                                                     <td className="col-photo-id">{venda.pedido_id}</td>
+                                                    <td className="col-client">{venda.cliente || 'Desconhecido'}</td>
                                                     <td className="col-client">{venda.fotografo}</td>
-                                                    <td className="col-date">{venda.foto_id}</td>
+                                                    <td className="col-photo-id">
+                                                        <button 
+                                                            onClick={() => setVendaSelecionada(venda)}
+                                                            className="photo-id-btn"
+                                                            title="Ver detalhes da venda"
+                                                        >
+                                                            #{venda.foto_id} {venda.tipo === 'video' ? '🎥' : ''}
+                                                        </button>
+                                                    </td>
                                                     <td className="col-date">{venda.data}</td>
                                                     <td>
                                                         <span className={venda.status === 'PAGO' ? 'status-badge-paid' : (venda.status === 'FALHOU' ? 'status-badge-pending text-danger' : 'status-badge-pending text-warning')}>
@@ -352,7 +396,7 @@ function AdminFinanceiroPage() {
                                                     <td className="col-comission">R$ {venda.comissao.toFixed(2)}</td>
                                                 </tr>
                                             ))}
-                                            {dados.length === 0 && <tr><td colSpan="7" className="finance-empty-row">Nenhuma venda encontrada.</td></tr>}
+                                            {dados.length === 0 && <tr><td colSpan="8" className="finance-empty-row">Nenhuma venda encontrada.</td></tr>}
                                         </tbody>
                                     </table>
                                     
@@ -386,8 +430,8 @@ function AdminFinanceiroPage() {
                                 </select>
                                 
                                 <div className="filter-actions">
-                                    <button onClick={() => buscarDadosVendas(true)} className='create-button filter-btn'>Filtrar</button>
-                                    <button onClick={() => { setFiltros({data_inicio:'', data_fim:'', status:'', search:'', fotografo_id:''}); setCurrentPagePendentes(1); setTimeout(buscarDadosVendas, 100); }} className='create-button filter-btn filter-btn-clear'>Limpar</button>
+                                    <button onClick={() => buscarDadosVendas()} className='create-button filter-btn'>Filtrar</button>
+                                    <button onClick={limparFiltrosVendas} className='create-button filter-btn filter-btn-clear'>Limpar</button>
                                 </div>
                             </div>
                         </div>
@@ -493,6 +537,75 @@ function AdminFinanceiroPage() {
                         <div className="dash-modal-actions">
                             <button onClick={() => setIsPaymentModalOpen(false)} className="modal-btn-cancel">Cancelar</button>
                             <button onClick={confirmarPagamento} className="modal-btn-confirm btn-success">Sim, Registrar Pagamento</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {vendaSelecionada && (
+                <div className="dash-modal-overlay">
+                    <div className="dash-modal-content sale-detail-modal">
+                        
+                        <h3 className="sale-detail-title">
+                            Detalhes da Venda (Admin)
+                        </h3>
+                        
+                        {vendaSelecionada.foto_url ? (
+                            vendaSelecionada.tipo === 'video' ? (
+                                <video 
+                                    src={vendaSelecionada.foto_url} 
+                                    className="sale-detail-image" 
+                                    controls 
+                                    controlsList="nodownload"
+                                    style={{ maxHeight: '300px', width: '100%', objectFit: 'contain', backgroundColor: '#000', borderRadius: '8px' }}
+                                >
+                                    Seu navegador não suporta a visualização de vídeos.
+                                </video>
+                            ) : (
+                                <img 
+                                    src={vendaSelecionada.foto_url} 
+                                    alt={`Preview ${vendaSelecionada.foto_id}`} 
+                                    className="sale-detail-image" 
+                                />
+                            )
+                        ) : (
+                            <div className="sale-detail-no-image">
+                                <p>Opa! Preview temporariamente indisponível no servidor.</p>
+                            </div>
+                        )}
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '15px' }}>
+                            <button 
+                                onClick={() => {
+                                    baixarMidiaOriginal(vendaSelecionada.foto_id, vendaSelecionada.tipo || 'foto');
+                                }} 
+                                className="create-button"
+                            >
+                                Baixar arquivo
+                            </button>
+                        </div>
+
+                        <div className="sale-detail-info">
+                            <p><strong>{vendaSelecionada.tipo === 'video' ? '🎥 ID do Vídeo:' : '📸 ID da Foto:'}</strong> #{vendaSelecionada.foto_id}</p>
+                            <p><strong>👤 Cliente:</strong> {vendaSelecionada.cliente || 'Desconhecido'}</p>
+                            <p><strong>📷 Fotógrafo:</strong> {vendaSelecionada.fotografo}</p>
+                            <p><strong>🛒 ID do pedido:</strong> #{vendaSelecionada.pedido_id}</p>
+                            <p><strong>📅 Data da venda:</strong> {vendaSelecionada.data}</p>
+                            <p><strong>💳 Forma de pgto:</strong> {vendaSelecionada.forma_pgto}</p>
+                            
+                            <div className="sale-comission-highlight" style={{ marginTop: '10px' }}>
+                                <p>Valor da mídia: {renderValor(vendaSelecionada.valor_venda)}</p>
+                                <p style={{ color: '#28a745', fontWeight: 'bold' }}>Repasse fotógrafo (95%): {renderValor(vendaSelecionada.comissao)}</p>
+                            </div>
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '15px' }}>
+                            <button 
+                                onClick={() => setVendaSelecionada(null)} 
+                                className="create-button sale-detail-close-btn" 
+                            >
+                                Fechar detalhes
+                            </button>
                         </div>
                     </div>
                 </div>
