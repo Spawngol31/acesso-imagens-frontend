@@ -3070,8 +3070,8 @@ img { -webkit-user-drag: none; user-select: none; pointer-events: auto; }
 /* Aditamentos da Secção Financeiro Admin */
 .finance-admin-resume { background-color: var(--bg-secondary); border: 1px solid var(--border-color); color: var(--primary-purple); box-shadow: 0 2px 4px rgba(108, 4, 100, 0.05); }
 .admin-resume-text { font-weight: 600; }
-.btn-pay-photographer { padding: 10px 16px; background-color: var(--primary-purple); color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; box-shadow: 0 2px 5px rgba(108, 4, 100, 0.3); transition: 0.2s; }
-.btn-pay-photographer:hover { background-color: var(--hover-purple-dark); transform: translateY(-2px); }
+.btn-pay-photographer { padding: 10px 16px; background-color: transparent; color: var(--primary-purple); border: 1px solid var(--primary-purple); border-radius: 8px; cursor: pointer; font-weight: bold; box-shadow: var(--box-shadow); transition: 0.2s; }
+.btn-pay-photographer:hover { background-color: var(--primary-purple); color: var(--bg-main); transform: translateY(-2px); }
 
 .finance-search-row { display: flex; justify-content: space-between; margin-bottom: 25px; flex-wrap: wrap; gap: 15px; }
 .finance-search-inputs { display: flex; gap: 10px; width: auto; flex-wrap: wrap; }

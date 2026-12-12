@@ -39,7 +39,7 @@ const RankingAlbunsFotografo = ({ mostrarValores }) => {
                         <tr>
                             <th className="th-left-radius">POSIÇÃO</th>
                             <th>ÁLBUM</th>
-                            <th>FOTOS VENDIDAS</th>
+                            <th>MÍDIAS VENDIDAS</th>
                             <th className="th-right-radius">TOTAL ARRECADADO</th>
                         </tr>
                     </thead>
@@ -96,14 +96,14 @@ function DashboardVendasPage() {
         }
     }, [activeTab]);
 
-    const buscarVendas = async () => {
+        const buscarVendas = async (filtrosCustom = filtros) => {
         setLoading(true);
         setCurrentPageVendas(1); 
         try {
             const params = new URLSearchParams();
-            if (filtros.data_inicio) params.append('data_inicio', filtros.data_inicio);
-            if (filtros.data_fim) params.append('data_fim', filtros.data_fim);
-            if (filtros.status_repasse) params.append('status_repasse', filtros.status_repasse);
+            if (filtrosCustom.data_inicio) params.append('data_inicio', filtrosCustom.data_inicio);
+            if (filtrosCustom.data_fim) params.append('data_fim', filtrosCustom.data_fim);
+            if (filtrosCustom.status_repasse) params.append('status_repasse', filtrosCustom.status_repasse);
 
             const response = await axiosInstance.get(`/dashboard/minhas-vendas-json/?${params.toString()}`);
             setDados(response.data.resultados);
@@ -393,8 +393,17 @@ function DashboardVendasPage() {
                                 </select>
                                 
                                 <div className="filter-actions">
-                                    <button onClick={buscarVendas} className='create-button filter-btn'>Filtrar</button>
-                                    <button onClick={() => { setFiltros({data_inicio:'', data_fim:'', status_repasse:''}); setTimeout(buscarVendas, 100); }} className='create-button filter-btn filter-btn-clear'>Limpar</button>
+                                    <button onClick={() => buscarVendas()} className='create-button filter-btn'>Filtrar</button>
+                                    <button
+                                        onClick={() => {
+                                            const filtrosVazios = { data_inicio: '', data_fim: '', status_repasse: '' };
+                                            setFiltros(filtrosVazios);
+                                            buscarVendas(filtrosVazios);
+                                        }}
+                                        className='create-button filter-btn filter-btn-clear'
+                                    >
+                                        Limpar
+                                    </button>
                                 </div>
                             </div>
                         </div>

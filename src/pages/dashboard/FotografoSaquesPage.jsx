@@ -124,6 +124,8 @@ function FotografoSaquesPage() {
         );
     };
 
+    const temSaquePendente = saques.some((s) => s.status === 'PENDENTE');
+
     return (
         <div className="dashboard-page-content saques-dash-wrapper">
             <h2 className="dash-main-title border-bottom-title">
@@ -158,14 +160,13 @@ function FotografoSaquesPage() {
                             className="saque-input-pix" 
                         />
                     </div>
-                    
                     <button 
                         type="submit" 
-                        disabled={isSubmitting || saldoPendente <= 0} 
+                        disabled={isSubmitting || saldoPendente <= 0 || temSaquePendente} 
                         className="create-button saque-submit-btn" 
-                        style={{ opacity: (isSubmitting || saldoPendente <= 0) ? 0.6 : 1 }}
+                        style={{ opacity: (isSubmitting || saldoPendente <= 0 || temSaquePendente) ? 0.6 : 1 }}
                     >
-                        {isSubmitting ? 'Enviando...' : 'Solicitar saque'}
+                        {isSubmitting ? 'Enviando...' : temSaquePendente ? 'Saque em análise' : 'Solicitar saque'}
                     </button>
                 </form>
             </div>

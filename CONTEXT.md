@@ -3,35 +3,49 @@
 ## 1. Visão Geral e Stack Tecnológica
 - **Framework Core:** React 19 (JS/ES6 Module) construído com Vite.
 - **Roteamento:** React Router Dom (v7).
-- **Consumo de API:** Axios (comunicação com backend Django).
+- **Consumo de API:** Axios (`src/api/axiosInstance.js` para chamadas autenticadas ao Django e `axios` puro para upload direto ao R2 sem cabeçalhos de autenticação do backend).
 - **Gerenciamento de Autenticação:** JWT (`jwt-decode`), Login Social via Google (`@react-oauth/google`) e Facebook (`@greatsumini/react-facebook-login`).
 - **Pagamentos:** SDK Oficial do Mercado Pago React (`@mercadopago/sdk-react`).
 - **UI e Utilitários:** 
-  - Ícones: `react-icons`.
-  - Alertas/Notificações: `react-toastify`.
-  - Dashboards e Gráficos: `chart.js` e `react-chartjs-2`.
-  - Ferramentas de imagem: `html-to-image`.
+  * Ícones: `react-icons`.
+  * Alertas/Notificações: `react-toastify`.
+  * Dashboards e Gráficos: `chart.js` e `react-chartjs-2`.
+  * Ferramentas de imagem: `html-to-image`.
 - **Linting:** ESLint configurado para React.
 
 ## 2. Estrutura de Pastas Principal (React)
-- `src/components/` -> [Componentes reutilizáveis como Botões, Modais, Navbar]
-- `src/pages/` -> [Páginas inteiras como Home, Login, Dashboard, Carrinho]
-- `src/services/` -> [Configurações do Axios e requisições para a API]
-- `src/context/` -> [Gerenciadores de estado globais]
+- `src/api/` -> Instância configurada do Axios (`axiosInstance.js`) com interceptors JWT.
+- `src/components/` -> Componentes reutilizáveis (`Layout.jsx`, modais, navegação mobile/desktop).
+- `src/pages/` -> Páginas públicas (`Home`, `Login`, `NewsDetailPage`, `Carrinho`) e áreas privadas (`pages/dashboard/` para fotógrafos e `pages/admin/` para administradores).
+- `src/context/` -> Gerenciadores de estado globais (autenticação, carrinho).
 
 ## 3. Padrões de Comunicação com a API (Backend)
-- O Frontend consome a API do Django REST Framework (DRF) rodando no servidor.
-- As requisições que exigem autenticação enviam o token JWT no cabeçalho (Header `Authorization: Bearer <token>`).
-- Rotas principais mapeadas no React Router espelham as funcionalidades da Loja, Galeria, Dashboard de Fotógrafos e Área do Cliente.
+- O Frontend consome a API do Django REST Framework (DRF) via `axiosInstance`.
+- Requisições autenticadas enviam o token JWT no header `Authorization: Bearer <token>`.
+- Uploads diretos para o Cloudflare R2 usam `axios.put(presigned_url, file)` sem o `axiosInstance` para evitar conflitos de CORS/assinatura S3v4.
+- Na navegação mobile (`Layout.jsx`), o botão de carrinho só é exibido para visitantes ou usuários com `papel === 'CLIENTE'`.
 
 ## 4. Scripts Disponíveis
 - Rodar em desenvolvimento: `npm run dev`
 - Gerar build para produção: `npm run build`
 
-## 5. Regras de Negócio, Upload, Downloads e Filtros
-- **Upload Inteligente (Direct-to-S3):** O envio de fotos e vídeos é feito via Direct-to-S3 para o Cloudflare R2, utilizando URLs pré-assinadas (`presigned_url`).
-- **Filtro Anti-Duplicata e Celery:** O React salva um registro temporário no `localStorage` (`album_{id}_fotos_enviadas`) com validade de 10 minutos.
-- **Tratamento de Erros de Upload:** Se um arquivo falha, o React preserva o arquivo na lista local e exibe um botão de "Reenviar arquivos com erro".
-- **Download Dinâmico de Vendas (Admin e Fotógrafo):** As páginas financeiras identificam se o item vendido é foto ou vídeo através da prop `venda.tipo` e solicitam o download original via `/dashboard/midia/:id/download/?tipo=...`.
-- **Exibição Dinâmica no Modal:** O modal de vendas avalia `venda.tipo`. Se for vídeo, carrega o player `<video controls controlsList="nodownload">`. Se for foto, renderiza a tag `<img>` utilizando URLs assinadas de miniatura.
-- **Pesquisa Inteligente (Admin):** O filtro de vendas no painel administrativo permite pesquisar pelo "Nome ou E-mail do Cliente", injetando o parâmetro `cliente_nome` na requisição GET, e os resultados são renderizados automaticamente (as 20 vendas mais recentes) caso não haja filtros ativos.
+## 5. Regras de Negócio e Upload (`DashboardAlbumDetailPage.jsx`)
+- **Upload Direct-to-S3 em Lotes:** Fotos são enviadas em lotes concorrentes (5 por vez) e vídeos em lotes de 2, seguindo o fluxo: `POST /dashboard/get-presigned-url/` -> `PUT presigned_url` (R2) -> `POST /fotos/upload/` ou `/dashboard/videos/upload/`.
+- **Filtro Anti-Duplicata e Sincronia com Celery:**
+  * Para evitar envios duplicados enquanto o Celery ainda processa as miniaturas, o React registra os arquivos enviados com sucesso no `localStorage` (`album_{id}_fotos_enviadas` e `album_{id}_videos_enviados`) com **validade de 10 minutos** (`TEMPO_FILA_CELERY_MS`).
+  * Passados os 10 minutos (ou em outro dispositivo), a fonte da verdade passa a ser a lista retornada pela API (`album.fotos` e `album.videos`), comparando o nome do arquivo normalizado (sem acentos, espaços trocados por `_`, sem símbolos especiais, em minúsculas — espelhando exatamente a regra do backend).
+  * Qualquer exclusão (individual, seleção múltipla ou exclusão de pasta/categoria) limpa o `localStorage` do álbum para liberar o reenvio das mídias excluídas.
+- **Tratamento Nominal de Falhas e Reenvio:** Se algum arquivo falhar no upload, o modal permanece aberto listando os nomes exatos dos arquivos com erro (`failedFiles` / `failedVideos`) e disponibilizando o botão *"Reenviar X com erro"*. Nos vídeos, os títulos e preços digitados em `stagedVideos` são preservados.
+- **URLs de Compartilhamento:** A cópia de link do álbum usa a rota pública do próprio React (`window.location.origin + /album/:id`).
+
+## 6. Módulo Financeiro e Saques (Fotos + Vídeos)
+- **Painel do Fotógrafo (`DashboardVendasPage.jsx`):**
+  * Exibe saldo pendente unificado (fotos + vídeos), ranking dos 5 álbuns mais vendidos (`MÍDIAS VENDIDAS`), histórico de recibos e lista de vendas confirmadas com diferenciação visual para vídeos (`🎥`).
+  * Modal de detalhes renderiza `<img>` para fotos e `<video controls controlsList="nodownload">` para vídeos, usando o download unificado `/dashboard/midia/:id/download/?tipo=foto|video`.
+  * Botão **Limpar** filtros passa o objeto vazio diretamente para `buscarVendas(filtrosCustom)` para evitar leitura de estado defasado.
+- **Solicitação de Saques (`FotografoSaquesPage.jsx`):**
+  * Busca o saldo pendente real de `/dashboard/minhas-vendas-json/` e solicita o saque integral via `POST /dashboard/saques/`.
+  * Bloqueia o botão de solicitação (`temSaquePendente` -> *"Saque em análise"*) enquanto já existir um saque com status `PENDENTE`.
+- **Painel Admin (`AdminFinanceiroPage.jsx` e `AdminSaquesPage.jsx`):**
+  * `AdminFinanceiroPage.jsx`: Lista vendas de fotos e vídeos, exporta planilha CSV, exibe detalhes/preview da mídia e permite o zeramento manual de saldo (`POST /admin/registrar-pagamento-fotografo/`).
+  * `AdminSaquesPage.jsx`: Lista solicitações pendentes com valor dinâmico atualizado (fotos + vídeos), botão de copiar chave PIX e aprovação/recusa com envio opcional de comprovante.
