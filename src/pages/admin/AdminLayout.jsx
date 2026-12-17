@@ -119,11 +119,13 @@ const AdminLayout = () => {
             {isMenuOpen && (
                 <div className="admin-menu-overlay">
                         <div className="admin-menu-header">
-                            <h2 className="admin-menu-title">Menu Administrativo</h2>
-                            <button onClick={() => setIsMenuOpen(false)} className="admin-menu-close">&times;</button>
+                            <div className="admin-header-content">
+                                <h2 className="admin-menu-title">Menu administrativo</h2>
+                                <button onClick={() => setIsMenuOpen(false)} className="admin-menu-close">&times;</button>
+                            </div>
                         </div>
                             
-                        <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+                        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', maxWidth: '1200px', margin: '0 auto', width: '100%' }}>
                             <MenuListItem to="/admin/saques" icon={<IconSaques />} label="Gestão de saques" badgeCount={saquesPendentesCount} onClick={() => setIsMenuOpen(false)} />
                             <MenuListItem to="/admin/jornais" icon={<IconNewspaper />} label="Jornais & servidores FTP" onClick={() => setIsMenuOpen(false)} />
                             <MenuListItem to="/admin/avaliacoes" icon={<IconStar />} label="Avaliações do sistema" onClick={() => setIsMenuOpen(false)} />

@@ -16,7 +16,7 @@
 ## 2. Estrutura de Pastas Principal (React)
 - `src/api/` -> Instância configurada do Axios (`axiosInstance.js`) com interceptors JWT.
 - `src/components/` -> Componentes reutilizáveis (`Layout.jsx`, modais, navegação mobile/desktop).
-- `src/pages/` -> Páginas públicas (`Home`, `Login`, `NewsDetailPage`, `Carrinho`) e áreas privadas (`pages/dashboard/` para fotógrafos e `pages/admin/` para administradores).
+- `src/pages/` -> Páginas públicas (`Home`, `Login`, `NewsDetailPage`, `ServicesPage`, `Carrinho`) e áreas privadas (`pages/dashboard/` para fotógrafos e `pages/admin/` para administradores).
 - `src/context/` -> Gerenciadores de estado globais (autenticação, carrinho).
 
 ## 3. Padrões de Comunicação com a API (Backend)
@@ -49,3 +49,10 @@
 - **Painel Admin (`AdminFinanceiroPage.jsx` e `AdminSaquesPage.jsx`):**
   * `AdminFinanceiroPage.jsx`: Lista vendas de fotos e vídeos, exporta planilha CSV, exibe detalhes/preview da mídia e permite o zeramento manual de saldo (`POST /admin/registrar-pagamento-fotografo/`).
   * `AdminSaquesPage.jsx`: Lista solicitações pendentes com valor dinâmico atualizado (fotos + vídeos), botão de copiar chave PIX e aprovação/recusa com envio opcional de comprovante.
+
+## 7. Layout Público, Navegação Mobile e Embeds (`Layout.jsx` e `ServicesPage.jsx`)
+- **Fechamento do Menu Mobile (`Layout.jsx`):** O listener `handleClickOutside` (`mousedown` e `touchstart`) valida simultaneamente `mobileMenuRef` (`.bottom-nav-bar`) e `publicNavRef` (`.public-nav`) antes de fechar o menu, evitando que o `touchstart` feche o menu antes do `click` nos `<NavLink>` no celular. O fechamento ao escolher um item também é reforçado via `onClick` na `.public-nav`.
+- **Container Único:** O `Layout.jsx` já envolve `<Outlet />` em `<div className="container">`; páginas internas como `ServicesPage.jsx` não devem duplicar a classe `.container` para não reduzir a largura útil no mobile.
+- **Embeds Sob Demanda (`ServicesPage.jsx` - `LazyEmbed`):**
+  * **Instagram:** Montado apenas ao se aproximar da viewport via `IntersectionObserver` (`rootMargin: '250px 0px'`) + `loading="lazy"`. No mobile (`<= 768px`), o `.preview-wrapper` usa carrossel horizontal (`scroll-snap-type: x mandatory`) preservando a largura mínima de `326px` exigida pelo embed oficial do Instagram.
+  * **YouTube:** Renderiza thumbnail leve (`hqdefault.jpg`) com botão de play e só monta o `<iframe>` (`youtube-nocookie.com`) ao clicar, evitando erros de bloqueadores de anúncio e peso inicial.

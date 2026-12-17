@@ -4560,6 +4560,88 @@ a:focus-visible {
     background-color: var(--primary-purple);
     color: var(--bg-main);
 }
+/* Wrapper interno dos embeds */
+.preview-embed-box {
+    position: relative;
+    overflow: hidden;
+    background: #141414;
+    border-radius: 12px;
+}
+
+.preview-embed-frame {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    display: block;
+}
+
+/* Placeholder antes do scroll chegar no embed */
+.embed-placeholder {
+    width: 100%;
+    height: 100%;
+    min-height: 440px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #888;
+    font-size: 0.9rem;
+}
+
+/* Botão leve do YouTube (carrega iframe só ao clicar) */
+.yt-lite-trigger {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-height: 220px;
+    padding: 0;
+    border: 0;
+    background: #000;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.yt-lite-thumb {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0.85;
+    transition: transform 0.25s ease, opacity 0.25s ease;
+}
+
+.yt-lite-trigger:hover .yt-lite-thumb {
+    transform: scale(1.03);
+    opacity: 1;
+}
+
+.yt-lite-play-btn {
+    position: absolute;
+    width: 60px;
+    height: 42px;
+    border-radius: 10px;
+    background: rgba(255, 0, 0, 0.9);
+    color: #fff;
+    font-size: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+
+.yt-lite-title {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    padding: 10px 12px;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.85));
+    color: #fff;
+    font-size: 0.85rem;
+    font-weight: 600;
+    text-align: left;
+}
 /* ====================================================
    ESTILIZAÇÃO DA BARRA DE ROLAGEM (SCROLLBAR)
    ==================================================== */
@@ -4932,6 +5014,38 @@ input[type="date"] {
         width: 100%; /* Faz o botão preencher toda a largura da sua coloninha */
         text-align: center;
         box-sizing: border-box;
+    }
+    .services-container {
+        padding-left: 0;
+        padding-right: 0;
+    }
+
+    .service-card {
+        padding: 18px 12px;
+    }
+
+    .preview-wrapper {
+        display: flex;
+        flex-direction: row;
+        overflow-x: auto;
+        scroll-snap-type: x mandatory;
+        gap: 12px;
+        padding-bottom: 10px;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .preview-wrapper .preview-iframe.preview-embed-box {
+        flex: 0 0 326px;
+        min-width: 326px;
+        width: 326px;
+        height: 480px;
+        max-width: none;
+        scroll-snap-align: center;
+    }
+
+    .preview-wrapper .preview-iframe.preview-embed-youtube {
+        height: 240px;
+        align-self: center;
     }
 }
 

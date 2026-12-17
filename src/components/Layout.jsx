@@ -28,25 +28,27 @@ function Layout() {
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const userMenuRef = useRef(null);
     const mobileMenuRef = useRef(null);
+    const publicNavRef = useRef(null);
     const [hasPropostaUpdate, setHasPropostaUpdate] = useState(false);
 
-    // Fechar dropdown ao clicar fora
-    // Fechar dropdown e menu mobile ao clicar fora
+    // Fechar dropdown e menu mobile ao clicar/tocar fora
     useEffect(() => {
         function handleClickOutside(event) {
-            // Se clicar fora do menu do usuário, fecha ele
             if (userMenuRef.current && !userMenuRef.current.contains(event.target)) {
                 setIsUserMenuOpen(false);
             }
-            // 🚀 NOVO: Se clicar fora do menu mobile e do botão que o abre, fecha o menu mobile
-            if (mobileMenuRef.current && !mobileMenuRef.current.contains(event.target)) {
+
+            const clicouNaBarraInferior = mobileMenuRef.current && mobileMenuRef.current.contains(event.target);
+            const clicouNoMenuLinks = publicNavRef.current && publicNavRef.current.contains(event.target);
+
+            if (!clicouNaBarraInferior && !clicouNoMenuLinks) {
                 setIsMobileMenuOpen(false);
             }
         }
+
         document.addEventListener("mousedown", handleClickOutside);
-        // Também é bom adicionar para touch (celulares)
-        document.addEventListener("touchstart", handleClickOutside); 
-        
+        document.addEventListener("touchstart", handleClickOutside);
+
         return () => {
             document.removeEventListener("mousedown", handleClickOutside);
             document.removeEventListener("touchstart", handleClickOutside);
@@ -66,7 +68,7 @@ function Layout() {
                 try {
                     const response = await axiosInstance.get('/minhas-propostas/');
                     const propostas = response.data;
-                    
+
                     if (propostas.length > 0) {
                         const ultima = propostas[0];
                         const chave = `proposta_cliente_${ultima.id}_status`;
@@ -95,21 +97,29 @@ function Layout() {
 
     return (
         <div className="site-wrapper">
-            
+
             <header className="main-header">
                 <div className="container header-container">
-                    
+
                     <Link to="/" className="logo">
                         <picture>
                             {/* Se o aparelho do cliente estiver no modo escuro, o navegador carrega esta: */}
                             <source srcSet="/images/icon_home_dark.PNG" media="(prefers-color-scheme: dark)" />
-                            
+
                             {/* Caso contrário (modo claro padrão), carrega esta: */}
                             <img src="/images/icon_homepage.png" alt="Acesso Imagens Logo" className="header-logo-img" />
                         </picture>
                     </Link>
-                    
-                    <nav className={`public-nav ${isMobileMenuOpen ? 'open' : ''}`}>
+
+                    <nav
+                        ref={publicNavRef}
+                        className={`public-nav ${isMobileMenuOpen ? 'open' : ''}`}
+                        onClick={(e) => {
+                            if (e.target.closest('a')) {
+                                setIsMobileMenuOpen(false);
+                            }
+                        }}
+                    >
                         <NavLink to="/busca">Procurar fotos</NavLink>
                         <NavLink to="/eventos">Álbuns</NavLink>
                         <NavLink to="/solucoes">Serviços</NavLink>
@@ -129,8 +139,8 @@ function Layout() {
 
                         {user ? (
                             <div className="dropdown-wrapper" ref={userMenuRef}>
-                                
-                                <button className="conta-trigger-clean" onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}>
+
+                                <button className="conta-trigger-clean" onClick={() => setIsUserMenuOpen((prev) => !prev)}>
                                     <span className="dark-icon"><IconUser /></span>
                                     <span className="hide-mobile">Minha Conta</span>
                                     <span className="menu-arrow">▼</span>
@@ -144,7 +154,7 @@ function Layout() {
                                             <p className="dropdown-greeting-text">Olá, <strong>{user.nome_completo.split(' ')[0]}</strong></p>
                                         </div>
                                         <div className="dropdown-divider"></div>
-                                        
+
                                         {user.papel === 'CLIENTE' && (
                                             <>
                                                 <Link to="/minhas-compras" className="dark-dropdown-item"><span className="dark-icon"><IconImage /></span>Minhas compras</Link>
@@ -155,7 +165,7 @@ function Layout() {
                                                 </Link>
                                             </>
                                         )}
-                                        
+
                                         {user.papel === 'FOTOGRAFO' && (
                                             <Link to="/dashboard/albuns" className="dark-dropdown-item"><span className="dark-icon"><IconGear /></span>Painel do fotógrafo</Link>
                                         )}
@@ -169,9 +179,9 @@ function Layout() {
                                         {user.papel !== 'ADMIN' && (
                                             <Link to="/perfil" className="dark-dropdown-item"><span className="dark-icon"><IconUser /></span>Meu perfil</Link>
                                         )}
-                                        
+
                                         <div className="dropdown-divider"></div>
-                                        
+
                                         <div className="dropdown-logout-box">
                                             <button onClick={handleLogout} className="logout-btn-clean">
                                                 <span className="dark-icon"><IconLogOut /></span>Sair da Conta
@@ -240,7 +250,7 @@ function Layout() {
                     </NavLink>
                 )}
 
-                <button className="bottom-nav-item-menu" onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}>
+                <button className="bottom-nav-item-menu" onClick={() => setIsMobileMenuOpen((prev) => !prev)}>
                     <IconMenu />
                     <span className="bottom-nav-text">Menu</span>
                 </button>
